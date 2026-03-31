@@ -1,0 +1,13 @@
+{
+  "files": {
+    "main.css": "/rag-pipeline/static/css/main.d7f78b7c.css",
+    "main.js": "/rag-pipeline/static/js/main.a9b4aa23.js",
+    "index.html": "/rag-pipeline/index.html",
+    "main.d7f78b7c.css.map": "/rag-pipeline/static/css/main.d7f78b7c.css.map",
+    "main.a9b4aa23.js.map": "/rag-pipeline/static/js/main.a9b4aa23.js.map"
+  },
+  "entrypoints": [
+    "static/css/main.d7f78b7c.css",
+    "static/js/main.a9b4aa23.js"
+  ]
+}

@@ -1,51 +1,85 @@
 """
-RAGAS evaluation using the official ragas library (v0.4.x).
+RAGAS evaluation using ragas 0.4.x with native Gemini providers.
 
-Metrics:
-  answer_relevance  — AnswerRelevancy  (query vs response embedding cosine)
-  context_relevance — ContextPrecision (how much retrieved context is useful)
-  groundedness      — Faithfulness     (response claims grounded in context)
+LLM:        llm_factory() via LiteLLM adapter → gemini/gemini-2.5-flash
+Embeddings: ragas.embeddings.GoogleEmbeddings with google-genai client (batch mode)
 
-LLM + Embeddings: Google Gemini via ragas native providers.
+Rate-limit strategy: each metric runs in its own ragas_evaluate() call with a
+15-second gap between them, keeping concurrent Gemini calls to 1 and staying
+well within the free-tier 5 RPM limit.
 """
 
-import os
 import math
+import os
+import time
 
+from google import genai
+from litellm import OpenAI as LiteLLMClient
 from ragas import evaluate as ragas_evaluate, EvaluationDataset, SingleTurnSample
-from ragas.metrics.collections import AnswerRelevancy, ContextPrecision, Faithfulness
 from ragas.llms import llm_factory
 from ragas.embeddings import GoogleEmbeddings
+from ragas.metrics._answer_relevance import AnswerRelevancy
+from ragas.metrics._context_precision import ContextPrecision
+from ragas.metrics._faithfulness import Faithfulness
+from ragas.run_config import RunConfig
 
-from google import genai as _genai
+from .rate_limiter import wait_for_rate_limit
+
+# Single worker + generous timeout per-metric call
+_RUN_CONFIG = RunConfig(max_workers=1, timeout=120)
+
+# Gap between metric calls — Faithfulness makes 2-3 sub-calls, 15s keeps us
+# under the 5 RPM free-tier limit
+_METRIC_DELAY = 15.0
 
 
 def _get_llm():
-    """Build a ragas-compatible InstructorLLM backed by Gemini."""
-    client = _genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    model = os.getenv("GENERATION_MODEL", "gemini-2.0-flash")
-    return llm_factory(model, client=client)
+    """
+    ragas LLM via LiteLLM adapter — the officially recommended path for Gemini
+    in ragas 0.4.x. LiteLLM routes 'gemini/...' model names to the Google AI
+    backend automatically using GEMINI_API_KEY from the environment.
+    """
+    api_key = os.environ["GEMINI_API_KEY"]
+    model   = os.getenv("GENERATION_MODEL", "gemini-2.5-flash")
+    client  = LiteLLMClient(api_key=api_key)
+    return llm_factory(f"gemini/{model}", client=client, max_tokens=2048, temperature=0.0)
 
 
 def _get_embeddings():
-    """Build ragas GoogleEmbeddings using the genai.Client."""
-    client = _genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    emb_model = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001")
-    return GoogleEmbeddings(client=client, model=emb_model)
+    """
+    ragas native GoogleEmbeddings using google-genai Client (new SDK).
+    Passes a genai.Client so GoogleEmbeddings uses the batch embed path
+    (_embed_texts_genai with new SDK), which is faster and more reliable
+    than the LangchainEmbeddingsWrapper fallback.
+    """
+    api_key = os.environ["GEMINI_API_KEY"]
+    model   = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001")
+    client  = genai.Client(api_key=api_key)
+    return GoogleEmbeddings(client=client, model=model)
+
+
+def _run_metric(metric, dataset) -> "float | None":
+    """Run a single metric in isolation. Returns the score or None on failure."""
+    try:
+        result = ragas_evaluate(
+            dataset=dataset,
+            metrics=[metric],
+            run_config=_RUN_CONFIG,
+            show_progress=False,
+            raise_exceptions=False,
+        )
+        scores = result.scores[0] if result.scores else {}
+        for val in scores.values():
+            return _safe(val)
+    except Exception:
+        return None
+    return None
 
 
 def evaluate(query: str, response: str, chunks: list) -> dict:
     """
-    Run ragas evaluation on a single query/response/context sample.
-
-    Args:
-        query:    The user's original question.
-        response: The generated answer.
-        chunks:   List of retrieved chunk dicts with at least a 'text' key.
-
-    Returns:
-        dict with keys: answer_relevance, context_relevance, groundedness,
-                        ragas_score, context_relevance_per_chunk.
+    Run RAGAS evaluation on a single query/response/context sample.
+    Each metric is evaluated separately with a delay to respect the 5 RPM limit.
     """
     retrieved_contexts = [c["text"] for c in chunks]
 
@@ -53,36 +87,27 @@ def evaluate(query: str, response: str, chunks: list) -> dict:
         user_input=query,
         response=response,
         retrieved_contexts=retrieved_contexts,
-        # ContextPrecision needs a reference; use query as lightweight stand-in
-        # (no ground-truth answers available in our pipeline)
-        reference=query,
+        # Use the generated response as reference for ContextPrecision.
+        # Using the bare query string causes CP to always score 0 because the
+        # LLM judges chunks against a question string rather than an answer.
+        reference=response,
     )
-
     dataset = EvaluationDataset(samples=[sample])
 
     llm = _get_llm()
     emb = _get_embeddings()
 
-    metrics = [
-        AnswerRelevancy(llm=llm, embeddings=emb),
-        ContextPrecision(llm=llm),
-        Faithfulness(llm=llm),
-    ]
+    # ── Run each metric individually with a cooldown between calls ─────────────
+    wait_for_rate_limit()
+    answer_relevance = _run_metric(AnswerRelevancy(llm=llm, embeddings=emb), dataset)
 
-    try:
-        result = ragas_evaluate(
-            dataset=dataset,
-            metrics=metrics,
-            show_progress=False,
-            raise_exceptions=False,
-        )
-        scores = result.scores[0] if result.scores else {}
-    except Exception as exc:
-        return {"error": str(exc)}
+    time.sleep(_METRIC_DELAY)
+    wait_for_rate_limit()
+    context_precision = _run_metric(ContextPrecision(llm=llm), dataset)
 
-    answer_relevance  = _safe(scores.get("answer_relevancy"))
-    context_precision = _safe(scores.get("context_precision"))
-    faithfulness      = _safe(scores.get("faithfulness"))
+    time.sleep(_METRIC_DELAY)
+    wait_for_rate_limit()
+    faithfulness = _run_metric(Faithfulness(llm=llm), dataset)
 
     ar = answer_relevance  or 0.0
     cp = context_precision or 0.0

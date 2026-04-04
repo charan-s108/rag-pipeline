@@ -3,35 +3,38 @@ import re
 from typing import List, Optional
 
 from google import genai
+from google.genai import types
 
-RELEVANCE_THRESHOLD = 0.40  # cosine similarity below this → context likely not relevant
+from .retry import with_retry
+from .rate_limiter import wait_for_rate_limit
+
+RELEVANCE_THRESHOLD = 0.40
 
 
 def _get_model() -> str:
     return os.getenv("GENERATION_MODEL", "gemini-2.5-flash")
 
 
-def _client() -> genai.Client:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
+def _api_key() -> str:
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
         raise ValueError("GEMINI_API_KEY is not set in environment")
-    return genai.Client(api_key=api_key)
+    return key
 
 
-def generate(query: str, chunks: List[dict], max_vector_score: Optional[float] = None) -> dict:
-    """
-    Generate a grounded response with inline citations.
+def _client() -> genai.Client:
+    return genai.Client(api_key=_api_key())
 
-    max_vector_score: the highest raw cosine similarity from the vector search.
-    If below RELEVANCE_THRESHOLD, the prompt warns the model the context may not
-    be relevant and instructs it to say so rather than hallucinate.
-    """
-    client = _client()
-    model = _get_model()
 
-    context_blocks = [f"[Source {i + 1}]\n{c['text']}" for i, c in enumerate(chunks)]
+_CHUNK_CHAR_LIMIT = 600  # chars per chunk in prompt — keeps input tokens lean
+
+
+def _build_prompt(query: str, chunks: List[dict], max_vector_score: Optional[float]) -> str:
+    context_blocks = [
+        f"[Source {i + 1}]\n{c['text'][:_CHUNK_CHAR_LIMIT]}"
+        for i, c in enumerate(chunks)
+    ]
     context = "\n\n---\n\n".join(context_blocks)
-
     is_relevant = max_vector_score is None or max_vector_score >= RELEVANCE_THRESHOLD
 
     if is_relevant:
@@ -49,7 +52,7 @@ def generate(query: str, chunks: List[dict], max_vector_score: Optional[float] =
             "Do NOT speculate, hallucinate, or answer from general knowledge outside the context."
         )
 
-    prompt = f"""You are a knowledge base assistant that answers questions strictly from retrieved context.
+    return f"""You are a knowledge base assistant that answers questions strictly from retrieved context.
 
 {relevance_instruction}
 
@@ -67,8 +70,23 @@ QUESTION: {query}
 
 ANSWER:"""
 
-    response = client.models.generate_content(model=model, contents=prompt)
-    response_text = response.text
+
+def generate(query: str, chunks: List[dict], max_vector_score: Optional[float] = None) -> dict:
+    model = _get_model()
+    is_relevant = max_vector_score is None or max_vector_score >= RELEVANCE_THRESHOLD
+    client = _client()
+    prompt = _build_prompt(query, chunks, max_vector_score)
+
+    config = types.GenerateContentConfig(max_output_tokens=1024)
+
+    wait_for_rate_limit()
+    response = with_retry(lambda: client.models.generate_content(
+        model=model,
+        contents=prompt,
+        config=config,
+    ))
+
+    response_text = response.text or ""
 
     used = sorted(
         {
@@ -78,11 +96,9 @@ ANSWER:"""
         }
     )
 
-    tokens_in = 0
-    tokens_out = 0
-    if response.usage_metadata:
-        tokens_in = response.usage_metadata.prompt_token_count or 0
-        tokens_out = response.usage_metadata.candidates_token_count or 0
+    meta = response.usage_metadata
+    tokens_in  = getattr(meta, "prompt_token_count", 0) or 0
+    tokens_out = getattr(meta, "candidates_token_count", 0) or 0
 
     confidence = round(min(0.97, 0.55 + 0.1 * len(used)), 2)
     if not is_relevant:
@@ -101,43 +117,18 @@ ANSWER:"""
 
 
 def generate_stream(query: str, chunks: List[dict], max_vector_score: Optional[float] = None):
-    """
-    Streaming version — yields text tokens one at a time.
-    Caller should iterate and send each token to the frontend via SSE.
-    """
-    client = _client()
+    """Yields text tokens one at a time via the raw genai streaming API."""
     model = _get_model()
+    client = _client()
+    prompt = _build_prompt(query, chunks, max_vector_score)
+    config = types.GenerateContentConfig(max_output_tokens=1024)
 
-    context_blocks = [f"[Source {i + 1}]\n{c['text']}" for i, c in enumerate(chunks)]
-    context = "\n\n---\n\n".join(context_blocks)
-    is_relevant = max_vector_score is None or max_vector_score >= RELEVANCE_THRESHOLD
-
-    relevance_instruction = (
-        "The retrieved context is semantically relevant to the question. "
-        "Synthesize the information to construct a well-reasoned, coherent answer."
-        if is_relevant else
-        f"WARNING: Low relevance score ({max_vector_score:.2f}). "
-        "If context doesn't answer the question, say so explicitly. Do NOT hallucinate."
-    )
-
-    prompt = f"""You are a knowledge base assistant that answers questions strictly from retrieved context.
-
-{relevance_instruction}
-
-INSTRUCTIONS:
-- Answer ONLY from the provided context.
-- Synthesize ideas — do NOT copy sentences verbatim.
-- Cite sources inline using [1], [2], etc.
-- Write in clear, natural prose.
-
-CONTEXT:
-{context}
-
-QUESTION: {query}
-
-ANSWER:"""
-
-    for chunk in client.models.generate_content_stream(model=model, contents=prompt):
+    wait_for_rate_limit()
+    for chunk in client.models.generate_content_stream(
+        model=model,
+        contents=prompt,
+        config=config,
+    ):
         if chunk.text:
             yield chunk.text
 

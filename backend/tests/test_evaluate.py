@@ -5,8 +5,8 @@ Run: cd backend && python -m pytest tests/test_evaluate.py -v
 """
 import math
 import pytest
-import pipeline.evaluate as mod
-from pipeline.evaluate import _safe
+import backend.pipeline.evaluator as mod
+from backend.pipeline.evaluator import _safe
 
 
 # ── _safe() helper ────────────────────────────────────────────────────────────

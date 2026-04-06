@@ -508,6 +508,11 @@ const GenerateStage = ({
               <div style={{ fontFamily: font, fontSize: 11, color: colors.textDim }}>
                 Answer Relevancy · Context Precision · Faithfulness — powered by ragas v0.4
               </div>
+              {isEvaluating && (
+                <div style={{ fontFamily: font, fontSize: 10, color: colors.textMuted, marginTop: 4 }}>
+                  Running 3 metrics sequentially to respect rate limits — ~45s
+                </div>
+              )}
             </div>
             {!evaluation && (
               <button

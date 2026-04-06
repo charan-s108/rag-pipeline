@@ -115,62 +115,66 @@ const EmbeddingStage = ({ chunks, embeddings, embedLogs, onGenerateEmbeddings, i
               background: colors.bgCard, border: `1px solid ${colors.border}`,
               borderRadius: 8, padding: 10,
               overflowX: "auto",
+              display: "flex", flexDirection: "column", alignItems: "center",
             }}>
-              {/* Column headers */}
-              <div style={{ display: "flex", marginLeft: 44, marginBottom: 2 }}>
-                {heatmapData.labels.map((_, j) => (
-                  <div key={j} style={{
-                    width: 38, flexShrink: 0, textAlign: "center",
-                    fontFamily: font, fontSize: 8, color: colors.textMuted,
-                  }}>
-                    C{j}
-                  </div>
-                ))}
-              </div>
-
-              {/* Rows */}
-              {heatmapData.matrix.map((row, i) => (
-                <div key={i} style={{ display: "flex", alignItems: "center", marginBottom: 2 }}>
-                  <div style={{
-                    width: 44, flexShrink: 0, fontFamily: font, fontSize: 8,
-                    color: colors.textMuted, textAlign: "right", paddingRight: 6,
-                  }}>
-                    C{i}
-                  </div>
-                  {row.map((sim, j) => (
-                    <div
-                      key={j}
-                      title={`${heatmapData.labels[i]} × ${heatmapData.labels[j]}: ${sim.toFixed(3)}`}
-                      style={{
-                        width: 36, height: 30, flexShrink: 0, marginRight: 2,
-                        borderRadius: 3, background: simToColor(sim),
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                        cursor: "default",
-                      }}
-                    >
-                      <span style={{
-                        fontFamily: font, fontSize: 8,
-                        color: "rgba(255,255,255,0.9)",
-                        fontWeight: i === j ? 900 : 400,
-                      }}>
-                        {sim.toFixed(2)}
-                      </span>
+              {/* Matrix block — centered as a unit */}
+              <div style={{ display: "inline-block" }}>
+                {/* Column headers */}
+                <div style={{ display: "flex", marginLeft: 44, marginBottom: 2 }}>
+                  {heatmapData.labels.map((_, j) => (
+                    <div key={j} style={{
+                      width: 38, flexShrink: 0, textAlign: "center",
+                      fontFamily: font, fontSize: 8, color: colors.textMuted,
+                    }}>
+                      C{j}
                     </div>
                   ))}
                 </div>
-              ))}
 
-              {/* Legend — centered below the full matrix block */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, marginTop: 7 }}>
-                <span style={{ fontFamily: font, fontSize: 9, color: colors.textMuted }}>Low</span>
-                <div style={{
-                  width: heatmapData.labels.length * 38 - 2,
-                  height: 5, borderRadius: 3, flexShrink: 0,
-                  background: "linear-gradient(to right, rgb(0,60,120), rgb(0,150,80), rgb(0,210,50))",
-                }} />
-                <span style={{ fontFamily: font, fontSize: 9, color: colors.textMuted }}>High</span>
+                {/* Rows */}
+                {heatmapData.matrix.map((row, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", marginBottom: 2 }}>
+                    <div style={{
+                      width: 44, flexShrink: 0, fontFamily: font, fontSize: 8,
+                      color: colors.textMuted, textAlign: "right", paddingRight: 6,
+                    }}>
+                      C{i}
+                    </div>
+                    {row.map((sim, j) => (
+                      <div
+                        key={j}
+                        title={`${heatmapData.labels[i]} × ${heatmapData.labels[j]}: ${sim.toFixed(3)}`}
+                        style={{
+                          width: 36, height: 30, flexShrink: 0, marginRight: 2,
+                          borderRadius: 3, background: simToColor(sim),
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          cursor: "default",
+                        }}
+                      >
+                        <span style={{
+                          fontFamily: font, fontSize: 8,
+                          color: "rgba(255,255,255,0.9)",
+                          fontWeight: i === j ? 900 : 400,
+                        }}>
+                          {sim.toFixed(2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+
+                {/* Legend — aligned to matrix width */}
+                <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 7, marginLeft: 44 }}>
+                  <span style={{ fontFamily: font, fontSize: 9, color: colors.textMuted }}>Low</span>
+                  <div style={{
+                    width: heatmapData.labels.length * 38 - 2,
+                    height: 5, borderRadius: 3, flexShrink: 0,
+                    background: "linear-gradient(to right, rgb(0,60,120), rgb(0,150,80), rgb(0,210,50))",
+                  }} />
+                  <span style={{ fontFamily: font, fontSize: 9, color: colors.textMuted }}>High</span>
+                </div>
               </div>
-              <div style={{ fontFamily: font, fontSize: 9, color: colors.textMuted, marginTop: 4, textAlign: "center" }}>
+              <div style={{ fontFamily: font, fontSize: 9, color: colors.textMuted, marginTop: 6, textAlign: "center" }}>
                 Hover cells for exact score · C0…Cn = chunk index
               </div>
             </div>

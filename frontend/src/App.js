@@ -266,8 +266,9 @@ function App() {
       addLog(setEmbedLogs, `Store error: ${err.message}`, colors.red);
     }
 
-    setVectors(chunks.map((c, i) => ({
-      id: `vec_${i}`, document: selectedDoc, chunk: c.id,
+    setVectors(chunks.map((c) => ({
+      id: `vector_${Math.random().toString(36).slice(2, 10)}`,
+      document: selectedDoc, chunk: c.id,
       dims: embedData.dims, text: c.text,
     })));
     setTimeout(() => completeStep(3), 400);
@@ -392,8 +393,19 @@ function App() {
           fullText += token;
           setGeneratedResponse(fullText);
         });
-        // Streaming doesn't return metadata — set minimal meta
-        setGenMeta({ confidence: 75, tokensIn: 0, tokensOut: 0, citations: 0, isRelevant: true, model: "gemini-2.5-flash" });
+        if (!fullText) throw new Error("Streaming returned no content. Check backend logs.");
+        // Streaming doesn't return metadata — estimate tokens (~4 chars per token)
+        const streamCitations = [...fullText.matchAll(/\[(\d+)\]/g)].map(m => parseInt(m[1]));
+        const contextChars = retrievedChunks.reduce((sum, c) => sum + (c.text?.length || 0), 0);
+        const estTokensIn  = Math.round((query.length + contextChars) / 4);
+        const estTokensOut = Math.round(fullText.length / 4);
+        setGenMeta({
+          confidence: Math.min(97, Math.round((55 + streamCitations.length * 10))),
+          tokensIn: estTokensIn,
+          tokensOut: estTokensOut,
+          citations: new Set(streamCitations).size,
+          isRelevant: true, model: "gemini-2.5-flash",
+        });
         completeStep(5);
       } else {
         const result = await apiGenerate(query, retrievedChunks, maxVectorScore);
@@ -552,7 +564,7 @@ function App() {
           <span style={{ color: colors.green, fontSize: 18, fontWeight: 800 }}>&gt;_</span>
           <span style={{ fontSize: 18, fontWeight: 800, letterSpacing: 1 }}>RAG Pipeline</span>
           <span style={{ background: colors.border, padding: "2px 10px", borderRadius: 4, fontSize: 11, color: colors.textMuted }}>
-            v2.0.0
+            v2.1.0
           </span>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

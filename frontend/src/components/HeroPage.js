@@ -27,10 +27,12 @@ const FEATURE_PILLS = [
 ];
 
 const TECH_BADGES = [
-  { label: "Google Gemini", sub: "embeddings + generation" },
-  { label: "Qdrant",        sub: "vector storage" },
-  { label: "FastAPI",       sub: "backend" },
-  { label: "BM25 + RRF",   sub: "hybrid retrieval" },
+  { label: "LangChain",        sub: "LLM components" },
+  { label: "LangGraph",        sub: "pipeline orchestration" },
+  { label: "FastAPI",          sub: "backend API" },
+  { label: "Qdrant",           sub: "vector storage" },
+  { label: "RAGAS",            sub: "evaluation framework" },
+  { label: "Gemini 2.5 Flash", sub: "embeddings + generation" },
 ];
 
 export default function HeroPage({ onStart }) {
@@ -94,7 +96,7 @@ export default function HeroPage({ onStart }) {
             background: colors.border, padding: "2px 8px",
             borderRadius: 4, fontSize: 10, color: colors.textMuted,
           }}>
-            v2.0.0
+            v2.1.0
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -274,7 +276,7 @@ export default function HeroPage({ onStart }) {
         position: "relative", zIndex: 10, flexShrink: 0,
       }}>
         <span style={{ fontFamily: font, fontSize: 10, color: colors.textMuted }}>
-          7 pipeline stages · 4 chunking strategies · 8 optional features
+          7 pipeline stages · LangChain · LangGraph · RAGAS evaluation
         </span>
         <span style={{
           fontFamily: font, fontSize: 10, color: colors.textMuted, textAlign: "center",

@@ -2,8 +2,14 @@ import json
 import os
 import time
 import uuid
+import warnings
 from typing import List, Optional
 
+# RAGAS uses concurrent.futures threading internally; semaphores are released by
+# the OS on exit but Python's resource_tracker emits a noisy shutdown warning.
+warnings.filterwarnings("ignore", message="resource_tracker.*semaphore")
+
+from pipeline import evaluator as evaluate_mod
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +20,11 @@ load_dotenv()
 
 from pipeline import ingest, chunk as chunk_mod, embed as embed_mod
 from pipeline import store as store_mod, retrieve as retrieve_mod, generate as generate_mod
-from pipeline import transform as transform_mod, rerank as rerank_mod, evaluate as evaluate_mod
+from pipeline import transform as transform_mod, rerank as rerank_mod
+from pipeline.graph import PIPELINE_GRAPH
+from pipeline.tracing import configure_tracing
+
+configure_tracing()
 
 app = FastAPI(title="RAG Pipeline API", version="2.0.0")
 
@@ -77,6 +87,13 @@ class EvaluateRequest(BaseModel):
     query: str
     response: str
     chunks: List[dict]
+
+class PipelineRunRequest(BaseModel):
+    query: str
+    top_k: int = 5
+    deduplicate: bool = False
+    use_hyde: bool = False
+    rerank_method: str = "vector_score"  # "vector_score" | "llm"
 
 # ── Helpers ──────────────────────────────────────────────────────
 
@@ -310,6 +327,75 @@ def evaluate(req: EvaluateRequest):
 
     result["latency_ms"] = _ms(t0)
     return result
+
+
+@app.post("/api/pipeline/run")
+async def pipeline_run(req: PipelineRunRequest):
+    """
+    Run the full query pipeline (transform → retrieve → rerank → generate) as a
+    LangGraph graph and stream per-stage and per-token SSE events.
+
+    SSE event shapes:
+        {"type": "stage", "stage": "retrieve", "status": "start"}
+        {"type": "stage", "stage": "retrieve", "status": "end", "data": {...}}
+        {"type": "token", "token": "..."}   (during generate node only)
+        {"type": "error", "error": "..."}
+        data: [DONE]
+    """
+    if not req.query.strip():
+        raise HTTPException(400, "Query is empty")
+
+    initial_state = {
+        "query": req.query,
+        "top_k": req.top_k,
+        "deduplicate": req.deduplicate,
+        "use_hyde": req.use_hyde,
+        "rerank_method": req.rerank_method,
+        "search_query": req.query,
+        "transformed_query": None,
+        "retrieved_chunks": [],
+        "max_vector_score": 0.0,
+        "reranked_chunks": [],
+        "response": "",
+        "citations": [],
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "confidence": 0.0,
+        "is_relevant": False,
+    }
+
+    async def event_stream():
+        try:
+            async for event in PIPELINE_GRAPH.astream_events(initial_state, version="v2"):
+                node_name = event.get("metadata", {}).get("langgraph_node")
+                if not node_name:
+                    continue
+
+                ev_type = event["event"]
+
+                if ev_type == "on_chain_start":
+                    yield f"data: {json.dumps({'type': 'stage', 'stage': node_name, 'status': 'start'})}\n\n"
+
+                elif ev_type == "on_chain_end":
+                    raw_output = event["data"].get("output", {})
+                    # Strip large embedding arrays to keep SSE payload small
+                    safe_output = {
+                        k: v for k, v in (raw_output or {}).items()
+                        if k not in ("query_embedding_preview",)
+                    } if isinstance(raw_output, dict) else {}
+                    yield f"data: {json.dumps({'type': 'stage', 'stage': node_name, 'status': 'end', 'data': safe_output})}\n\n"
+
+                elif ev_type == "on_llm_stream" and node_name == "generate":
+                    chunk = event["data"].get("chunk", "")
+                    token = chunk.content if hasattr(chunk, "content") else str(chunk)
+                    if token:
+                        yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @app.post("/api/reset")

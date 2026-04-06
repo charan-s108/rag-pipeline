@@ -109,11 +109,14 @@ export async function generateAnswerStream(query, chunks, maxVectorScore = 1.0, 
       if (!line.startsWith("data: ")) continue;
       const data = line.slice(6).trim();
       if (data === "[DONE]") return;
+      let parsed;
       try {
-        const parsed = JSON.parse(data);
-        if (parsed.token) onToken(parsed.token);
-        if (parsed.error) throw new Error(parsed.error);
-      } catch (_) {}
+        parsed = JSON.parse(data);
+      } catch (_) {
+        continue; // skip malformed SSE frames
+      }
+      if (parsed.error) throw new Error(parsed.error);
+      if (parsed.token) onToken(parsed.token);
     }
   }
 }

@@ -232,7 +232,7 @@ const RetrievalStage = ({
                             fontFamily: font, fontSize: 9, color: colors.textMuted,
                             marginLeft: "auto",
                           }}>
-                            RRF {c.score.toFixed(4)}
+                            RRF {c.score.toFixed(4)} (retrieval)
                           </span>
                         )}
                         {c.vector_score != null && (
@@ -241,6 +241,17 @@ const RetrievalStage = ({
                             color: c.vector_score >= 0.4 ? colors.green : colors.yellow,
                           }}>
                             cos {c.vector_score.toFixed(3)}
+                          </span>
+                        )}
+                        {c.rerank_position != null && (
+                          <span style={{
+                            fontFamily: font, fontSize: 9, fontWeight: 700,
+                            color: colors.orange || colors.yellow,
+                            background: `${colors.yellow}18`,
+                            border: `1px solid ${colors.yellow}40`,
+                            borderRadius: 3, padding: "1px 5px",
+                          }}>
+                            rerank #{c.rerank_position}
                           </span>
                         )}
                       </div>

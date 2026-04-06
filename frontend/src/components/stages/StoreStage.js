@@ -43,11 +43,21 @@ const StoreStage = ({ documents, chunks, vectors, latency }) => {
         }}>
           Index Configuration
         </div>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 12 }}>
           {[["algorithm","HNSW"], ["metric","cosine"], ["efConstruction","200"]].map(([k,v]) => (
-            <div key={k} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <Badge text={k} color={colors.purple} />
-              <Badge text={v} color={colors.green} />
+            <div key={k} style={{
+              flex: 1,
+              display: "flex", alignItems: "center", justifyContent: "space-between",
+              background: `${colors.purple}10`,
+              border: `1px solid ${colors.purple}30`,
+              borderRadius: 6, padding: "12px 16px",
+            }}>
+              <div style={{ fontFamily: font, fontSize: 11, color: colors.textMuted, textTransform: "uppercase", letterSpacing: 1.5 }}>
+                {k}
+              </div>
+              <div style={{ fontFamily: font, fontSize: 14, color: colors.green, fontWeight: 700 }}>
+                {v}
+              </div>
             </div>
           ))}
         </div>
@@ -80,7 +90,7 @@ const StoreStage = ({ documents, chunks, vectors, latency }) => {
               <tbody>
                 {vectors.map((v) => (
                   <tr key={v.id} style={{ borderBottom: `1px solid ${colors.border}10` }}>
-                    <td style={{ padding: "8px 12px", color: colors.textDim }}>{v.id.slice(0, 14)}…</td>
+                    <td style={{ padding: "8px 12px", color: colors.textDim, wordBreak: "break-all", fontSize: 11 }}>{v.id}</td>
                     <td style={{ padding: "8px 12px", color: colors.text }}>{v.document}</td>
                     <td style={{ padding: "8px 12px", color: colors.cyan }}>{v.chunk}</td>
                     <td style={{ padding: "8px 12px", color: colors.textDim }}>{v.dims}</td>

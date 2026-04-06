@@ -5,6 +5,7 @@ Run: cd backend && python -m pytest tests/test_rerank.py -v
 """
 import os
 import pytest
+from langchain_core.messages import AIMessage
 import pipeline.rerank as mod
 from pipeline.rerank import rerank_by_vector_score
 
@@ -18,22 +19,14 @@ def _make_chunks(scores):
     ]
 
 
-class _FakeResp:
-    def __init__(self, text):
-        self.text = text
+class _FakeLLM:
+    """Stub ChatGoogleGenerativeAI — returns a fixed AIMessage on invoke()."""
 
-
-class _FakeModels:
     def __init__(self, text):
         self._text = text
 
-    def generate_content(self, **kwargs):
-        return _FakeResp(self._text)
-
-
-class _FakeClient:
-    def __init__(self, text):
-        self.models = _FakeModels(text)
+    def invoke(self, messages, **kwargs):
+        return AIMessage(content=self._text)
 
 
 @pytest.fixture(autouse=True)
@@ -90,7 +83,7 @@ def test_vector_rerank_missing_score_treated_as_zero():
 # ── rerank_by_llm ─────────────────────────────────────────────────────────────
 
 def test_llm_rerank_reorders_by_llm_output(monkeypatch):
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient("[3, 1, 2]"))
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[3, 1, 2]"))
     chunks = _make_chunks([0.9, 0.8, 0.7])
     result = mod.rerank_by_llm("query", chunks)
     assert result[0]["chunk_id"] == "c2"
@@ -99,26 +92,26 @@ def test_llm_rerank_reorders_by_llm_output(monkeypatch):
 
 
 def test_llm_rerank_sets_method_to_llm(monkeypatch):
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient("[1, 2]"))
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1, 2]"))
     chunks = _make_chunks([0.5, 0.4])
     result = mod.rerank_by_llm("query", chunks)
     assert all(c["rerank_method"] == "llm" for c in result)
 
 
 def test_llm_rerank_fallback_on_bad_output(monkeypatch):
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient("Sorry, cannot rank."))
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Sorry, cannot rank."))
     chunks = _make_chunks([0.3, 0.9])
     result = mod.rerank_by_llm("query", chunks)
     assert result[0]["vector_score"] >= result[1]["vector_score"]
 
 
 def test_llm_rerank_empty_returns_empty(monkeypatch):
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient("[1]"))
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1]"))
     assert mod.rerank_by_llm("query", []) == []
 
 
 def test_llm_rerank_fills_missing_indices(monkeypatch):
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient("[1]"))
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1]"))
     chunks = _make_chunks([0.5, 0.4, 0.3])
     result = mod.rerank_by_llm("query", chunks)
     assert len(result) == 3

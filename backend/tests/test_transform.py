@@ -5,26 +5,24 @@ Run: cd backend && python -m pytest tests/test_transform.py -v
 """
 import os
 import pytest
+from langchain_core.messages import AIMessage
 import pipeline.transform as mod
 
 
-class _FakeResponse:
-    text = "Retrieval-Augmented Generation combines a retrieval step with a generative model."
+class _FakeLLM:
+    """Minimal ChatModel stub — returns a fixed AIMessage on invoke()."""
 
+    def __init__(self, text="Retrieval-Augmented Generation combines a retrieval step with a generative model."):
+        self._text = text
 
-class _FakeModels:
-    def generate_content(self, **kwargs):
-        return _FakeResponse()
-
-
-class _FakeClient:
-    models = _FakeModels()
+    def invoke(self, messages, **kwargs):
+        return AIMessage(content=self._text)
 
 
 @pytest.fixture(autouse=True)
-def patch_env_and_client(monkeypatch):
+def patch_env_and_llm(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _FakeClient())
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM())
 
 
 def test_transform_returns_expected_keys():
@@ -50,16 +48,6 @@ def test_transform_hypothetical_is_nonempty():
 
 
 def test_transform_strips_passage_label(monkeypatch):
-    class _EchoResp:
-        text = "Passage: This is the answer."
-
-    class _EchoModels:
-        def generate_content(self, **kwargs):
-            return _EchoResp()
-
-    class _EchoClient:
-        models = _EchoModels()
-
-    monkeypatch.setattr(mod.genai, "Client", lambda **kw: _EchoClient())
+    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Passage: This is the answer."))
     result = mod.transform_query("test")
     assert not result["hypothetical"].lower().startswith("passage:")

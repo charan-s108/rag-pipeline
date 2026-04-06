@@ -1,7 +1,7 @@
 import hashlib
 from typing import List
 
-from rank_bm25 import BM25Okapi
+from langchain_community.retrievers import BM25Retriever
 
 from .embed import get_query_embedding
 from .store import search_vectors, scroll_all_chunks
@@ -20,24 +20,25 @@ def retrieve(query: str, top_k: int = 5, deduplicate: bool = False) -> dict:
 
     # 2. Dense retrieval — preserve raw cosine scores per chunk + global max
     vector_results = search_vectors(query_embedding, top_k=top_k * 2)
-    # Build a lookup: chunk_id → raw vector score
     vector_score_map = {r["chunk_id"]: round(r["score"], 4) for r in vector_results}
     max_vector_score = max(vector_score_map.values(), default=0.0)
 
-    # 3. Sparse BM25 retrieval over full corpus
+    # 3. Sparse BM25 retrieval via LangChain BM25Retriever
     bm25_results = _bm25_search(query, top_k=top_k * 2)
 
-    # 4. Fuse rankings
-    fused = _rrf_fusion(vector_results, bm25_results, top_k=top_k)
+    # 4. Fuse rankings with RRF — fetch extra buffer so dedup still leaves top_k results
+    fused = _rrf_fusion(vector_results, bm25_results, top_k=top_k + 5)
 
-    # 5. Attach vector_score to each fused chunk for optional reranking
+    # 5. Attach raw vector_score to each fused chunk for optional reranking
     for chunk in fused:
         chunk["vector_score"] = vector_score_map.get(chunk["chunk_id"], 0.0)
 
-    # 6. Optional deduplication — remove chunks with identical content fingerprints
+    # 6. Optional deduplication — then slice back to top_k
     dedup_removed = 0
     if deduplicate:
         fused, dedup_removed = _deduplicate(fused)
+
+    fused = fused[:top_k]
 
     return {
         "results": fused,
@@ -49,6 +50,31 @@ def retrieve(query: str, top_k: int = 5, deduplicate: bool = False) -> dict:
     }
 
 
+def _bm25_search(query: str, top_k: int = 10) -> List[dict]:
+    """Sparse keyword retrieval using LangChain BM25Retriever."""
+    chunks = scroll_all_chunks()
+    if not chunks:
+        return []
+
+    retriever = BM25Retriever.from_texts(
+        texts=[c["text"] for c in chunks],
+        metadatas=[{"chunk_id": c["chunk_id"], "doc_id": c["doc_id"]} for c in chunks],
+        k=top_k,
+    )
+    docs = retriever.invoke(query)
+
+    return [
+        {
+            "chunk_id": doc.metadata["chunk_id"],
+            "text": doc.page_content,
+            "doc_id": doc.metadata["doc_id"],
+            "score": 1.0,  # BM25Retriever ranks by relevance; raw score not exposed
+            "retrieval_method": "bm25",
+        }
+        for doc in docs
+    ]
+
+
 def _deduplicate(chunks: List[dict]) -> tuple[List[dict], int]:
     """Remove chunks with identical text fingerprints, keeping highest-scored copy."""
     seen: dict[str, dict] = {}
@@ -57,34 +83,8 @@ def _deduplicate(chunks: List[dict]) -> tuple[List[dict], int]:
         if fp not in seen or chunk["score"] > seen[fp]["score"]:
             seen[fp] = chunk
     unique = list(seen.values())
-    # Restore original score ordering
     unique.sort(key=lambda c: c["score"], reverse=True)
     return unique, len(chunks) - len(unique)
-
-
-def _bm25_search(query: str, top_k: int = 10) -> List[dict]:
-    chunks = scroll_all_chunks()
-    if not chunks:
-        return []
-    tokenized = [c["text"].lower().split() for c in chunks]
-    if not any(tokenized):
-        return []
-
-    bm25 = BM25Okapi(tokenized)
-    scores = bm25.get_scores(query.lower().split())
-
-    ranked = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)[:top_k]
-    return [
-        {
-            "chunk_id": chunks[i]["chunk_id"],
-            "text": chunks[i]["text"],
-            "doc_id": chunks[i]["doc_id"],
-            "score": round(float(s), 4),
-            "retrieval_method": "bm25",
-        }
-        for i, s in ranked
-        if s > 0
-    ]
 
 
 def _rrf_fusion(

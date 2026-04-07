@@ -1,29 +1,27 @@
 """
 Tests for pipeline/transform.py — HyDE query transformation (no API calls).
 
-Run: cd backend && python -m pytest tests/test_transform.py -v
+Run: cd backend && PYTHONPATH=. python -m pytest tests/test_transform.py -v
 """
-import os
 import pytest
-from langchain_core.messages import AIMessage
 import pipeline.transform as mod
 
 
-class _FakeLLM:
-    """Minimal ChatModel stub — returns a fixed AIMessage on invoke()."""
+# ── Shared fake response ──────────────────────────────────────────────────────
 
-    def __init__(self, text="Retrieval-Augmented Generation combines a retrieval step with a generative model."):
-        self._text = text
-
-    def invoke(self, messages, **kwargs):
-        return AIMessage(content=self._text)
+class _FakeResponse:
+    def __init__(self, text="Retrieval-Augmented Generation combines retrieval with a language model."):
+        self.text = text
 
 
 @pytest.fixture(autouse=True)
-def patch_env_and_llm(monkeypatch):
+def patch_env_and_api(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM())
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _FakeResponse())
 
+
+# ── Return shape ──────────────────────────────────────────────────────────────
 
 def test_transform_returns_expected_keys():
     result = mod.transform_query("What is RAG?")
@@ -42,12 +40,35 @@ def test_transform_method_is_hyde():
     assert result["method"] == "HyDE"
 
 
-def test_transform_hypothetical_is_nonempty():
+def test_transform_hypothetical_is_nonempty(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Some generated hypothetical passage."))
     result = mod.transform_query("Explain embeddings")
     assert len(result["hypothetical"]) > 0
 
 
-def test_transform_strips_passage_label(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Passage: This is the answer."))
+def test_transform_strips_passage_prefix(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Passage: This is the answer."))
     result = mod.transform_query("test")
     assert not result["hypothetical"].lower().startswith("passage:")
+
+
+def test_transform_strips_leading_whitespace(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("   Passage: Trimmed text."))
+    result = mod.transform_query("test")
+    assert not result["hypothetical"].startswith(" ")
+
+
+def test_transform_empty_response_gives_empty_hypothetical(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _FakeResponse(""))
+    result = mod.transform_query("test")
+    assert result["hypothetical"] == ""
+
+
+def test_transform_none_text_gives_empty_hypothetical(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: type("R", (), {"text": None})())
+    result = mod.transform_query("test")
+    assert result["hypothetical"] == ""

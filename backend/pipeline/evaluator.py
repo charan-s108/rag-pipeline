@@ -27,7 +27,7 @@ def evaluate(query: str, response: str, chunks: list) -> dict:
     """
     try:
         api_key = os.environ["GEMINI_API_KEY"]
-        model   = os.getenv("GENERATION_MODEL", "gemini-2.0-flash")
+        model   = os.getenv("GENERATION_MODEL", "gemini-2.5-flash")
         client  = genai.Client(api_key=api_key)
 
         formatted_chunks = "\n".join(

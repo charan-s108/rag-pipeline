@@ -33,6 +33,14 @@ backend/.env
 backend/.env.*
 !backend/.env.example
 
+# ── Tests / cache ─────────────────────────────────────────────────
+.pytest_cache/
+backend/.pytest_cache/
+backend/tests/__pycache__/
+htmlcov/
+.coverage
+*.coveragerc
+
 # ── Misc ──────────────────────────────────────────────────────────
 .DS_Store
 .idea/

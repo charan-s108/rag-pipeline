@@ -7,7 +7,7 @@ import { font, colors } from "../styles/theme";
 
 const PIPELINE_NODES = [
   { id: "01", label: "Ingestion",  icon: "⬆", desc: "PDF · TXT · CSV" },
-  { id: "02", label: "Chunking",  icon: "⊞", desc: "4 strategies" },
+  { id: "02", label: "Chunking",  icon: "⊞", desc: "5 strategies" },
   { id: "03", label: "Embedding", icon: "⬡", desc: "3072 dims" },
   { id: "04", label: "Storage",   icon: "◈", desc: "Qdrant HNSW" },
   { id: "05", label: "Retrieval", icon: "⌖", desc: "Hybrid search" },

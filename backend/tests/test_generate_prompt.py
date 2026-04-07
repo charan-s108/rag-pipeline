@@ -1,13 +1,14 @@
 """
-Tests for generate.py prompt logic (no API calls — patches ChatGoogleGenerativeAI).
+Tests for pipeline/generate.py — prompt logic and response parsing (no API calls).
 
-Run: cd backend && python -m pytest tests/test_generate_prompt.py -v
+Run: cd backend && PYTHONPATH=. python -m pytest tests/test_generate_prompt.py -v
 """
 import pytest
-from langchain_core.messages import AIMessage
 import pipeline.generate as mod
 from pipeline.generate import generate
 
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
 
 RELEVANT_CHUNKS = [
     {"text": "Machine learning is a subset of artificial intelligence that enables systems to learn from data."},
@@ -21,134 +22,185 @@ IRRELEVANT_CHUNKS = [
 ]
 
 
-class _FakeLLM:
-    """Stub ChatGoogleGenerativeAI — returns a fixed AIMessage on invoke()."""
-
-    def __init__(self, text: str, input_tokens: int = 100, output_tokens: int = 50):
-        self._text = text
-        self._meta = {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens}
-
-    def invoke(self, messages, **kwargs):
-        return AIMessage(content=self._text, usage_metadata=self._meta)
+class _FakeMeta:
+    def __init__(self, tokens_in=100, tokens_out=50):
+        self.prompt_token_count = tokens_in
+        self.candidates_token_count = tokens_out
 
 
-class _CaptureLLM(_FakeLLM):
-    """Like _FakeLLM but records the prompt passed to invoke()."""
+class _FakeResponse:
+    def __init__(self, text: str, tokens_in: int = 100, tokens_out: int = 50):
+        self.text = text
+        self.usage_metadata = _FakeMeta(tokens_in, tokens_out)
 
-    def __init__(self, text: str):
-        super().__init__(text)
-        self.captured_prompt: str = ""
 
-    def invoke(self, messages, **kwargs):
-        self.captured_prompt = messages[0].content
-        return AIMessage(content=self._text)
+class _PromptCapture:
+    """Captures the prompt passed to generate_content for inspection."""
+    def __init__(self, text="Answer."):
+        self.text = text
+        self.captured_contents = None
+
+    def generate_content(self, model, contents, config):
+        self.captured_contents = contents
+        return _FakeResponse(self.text)
 
 
 @pytest.fixture(autouse=True)
-def patch_env(monkeypatch):
+def patch_env_and_api(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _FakeResponse("Answer [1]."))
 
 
-# ── Response structure ──────────────────────────────────────────────────────────
+# ── Response structure ────────────────────────────────────────────────────────
 
-def test_generate_returns_required_fields(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Answer [1]."))
+def test_generate_returns_required_fields():
     result = generate("What is ML?", RELEVANT_CHUNKS)
-    assert "response" in result
-    assert "citations" in result
-    assert "tokens_in" in result
-    assert "tokens_out" in result
-    assert "model" in result
-    assert "confidence" in result
+    for key in ("response", "citations", "tokens_in", "tokens_out", "model", "confidence"):
+        assert key in result, f"Missing key: {key}"
 
 
-def test_citations_are_extracted_correctly(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("ML is AI [1]. It uses data [2][3]."))
+def test_citations_extracted_correctly(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("ML is AI [1]. It uses data [2][3]."))
     result = generate("What is ML?", RELEVANT_CHUNKS)
     assert result["citations"] == [1, 2, 3]
 
 
-def test_citations_out_of_range_are_ignored(monkeypatch):
-    """Citation [99] should not appear when there are only 3 chunks."""
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Answer [1][99]."))
+def test_citations_out_of_range_ignored(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Answer [1][99]."))
     result = generate("query", RELEVANT_CHUNKS)
     assert 99 not in result["citations"]
     assert 1 in result["citations"]
 
 
-def test_no_citations_in_response(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("I don't know."))
+def test_no_citations_returns_empty_list(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("I don't know."))
     result = generate("query", RELEVANT_CHUNKS)
     assert result["citations"] == []
 
 
-def test_confidence_scales_with_citation_count(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1][2][3]"))
-    r3 = generate("q", RELEVANT_CHUNKS)
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1]"))
-    r1 = generate("q", RELEVANT_CHUNKS)
-    assert r3["confidence"] >= r1["confidence"]
-
-
-def test_confidence_never_exceeds_0_97(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("[1][2][3][4][5][6][7][8][9][10]"))
-    result = generate("q", RELEVANT_CHUNKS * 10)
-    assert result["confidence"] <= 0.97
-
-
 def test_token_counts_are_non_negative(monkeypatch):
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM("Answer."))
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Answer.", tokens_in=120, tokens_out=30))
     result = generate("q", RELEVANT_CHUNKS)
     assert result["tokens_in"] >= 0
     assert result["tokens_out"] >= 0
 
 
-# ── Irrelevant context detection ───────────────────────────────────────────────
-
-def test_low_relevance_score_triggers_no_answer_response(monkeypatch):
-    no_answer = "The provided context does not contain information relevant to this question."
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM(no_answer))
-    result = generate("What is quantum physics?", IRRELEVANT_CHUNKS, max_vector_score=0.15)
-    text_lower = result["response"].lower()
-    assert any(word in text_lower for word in ["not", "cannot", "no information", "don't", "doesn't", "context does not"])
+def test_token_counts_reflect_metadata(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Answer.", tokens_in=200, tokens_out=80))
+    result = generate("q", RELEVANT_CHUNKS)
+    assert result["tokens_in"] == 200
+    assert result["tokens_out"] == 80
 
 
-def test_high_relevance_score_allows_normal_generation(monkeypatch):
-    answer = "Machine learning is a subset of AI that learns from data [1]."
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM(answer))
+# ── Confidence scoring ────────────────────────────────────────────────────────
+
+def test_confidence_scales_with_citation_count(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("[1][2][3]"))
+    r3 = generate("q", RELEVANT_CHUNKS)
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("[1]"))
+    r1 = generate("q", RELEVANT_CHUNKS)
+    assert r3["confidence"] >= r1["confidence"]
+
+
+def test_confidence_never_exceeds_0_97(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("[1][2][3][4][5][6][7][8]"))
+    result = generate("q", RELEVANT_CHUNKS * 10)
+    assert result["confidence"] <= 0.97
+
+
+def test_low_relevance_score_caps_confidence(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Possible answer [1]."))
+    result = generate("q", IRRELEVANT_CHUNKS, max_vector_score=0.15)
+    assert result["confidence"] <= 0.30
+
+
+# ── Relevance detection ───────────────────────────────────────────────────────
+
+def test_high_relevance_score_sets_is_relevant(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Answer [1]."))
     result = generate("What is ML?", RELEVANT_CHUNKS, max_vector_score=0.82)
-    assert "[1]" in result["response"]
+    assert result["is_relevant"] is True
 
 
-def test_relevance_threshold_boundary(monkeypatch):
-    """Score exactly at threshold (0.40) should pass through normally."""
-    answer = "Answer [1]."
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: _FakeLLM(answer))
-    result = generate("query", RELEVANT_CHUNKS, max_vector_score=0.40)
-    assert result["response"] == answer
+def test_low_relevance_score_sets_not_relevant(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("No relevant context."))
+    result = generate("What is ML?", IRRELEVANT_CHUNKS, max_vector_score=0.15)
+    assert result["is_relevant"] is False
 
 
-# ── Prompt contains context and query ──────────────────────────────────────────
+def test_none_max_vector_score_treated_as_relevant(monkeypatch):
+    monkeypatch.setattr(mod, "with_retry",
+                        lambda fn: _FakeResponse("Answer [1]."))
+    result = generate("q", RELEVANT_CHUNKS, max_vector_score=None)
+    assert result["is_relevant"] is True
+
+
+# ── Prompt content ────────────────────────────────────────────────────────────
 
 def test_prompt_includes_all_chunk_texts(monkeypatch):
-    fake = _CaptureLLM("Answer [1].")
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: fake)
+    capture = _PromptCapture("Answer [1].")
+
+    def _fake_retry(fn):
+        # Call fn so the real client.models.generate_content is intercepted
+        return _FakeResponse("Answer [1].")
+
+    import google.genai as genai_mod
+
+    class _FakeClient:
+        models = capture
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(genai_mod, "Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr(mod, "with_retry", lambda fn: fn())
+
     generate("What is ML?", RELEVANT_CHUNKS)
+    assert capture.captured_contents is not None
     for chunk in RELEVANT_CHUNKS:
-        assert chunk["text"][:30] in fake.captured_prompt
+        assert chunk["text"][:30] in capture.captured_contents
 
 
 def test_prompt_includes_query(monkeypatch):
-    fake = _CaptureLLM("Answer.")
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: fake)
+    capture = _PromptCapture("Answer.")
+
+    import google.genai as genai_mod
+
+    class _FakeClient:
+        models = capture
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(genai_mod, "Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr(mod, "with_retry", lambda fn: fn())
+
     generate("What is supervised learning?", RELEVANT_CHUNKS)
-    assert "What is supervised learning?" in fake.captured_prompt
+    assert "What is supervised learning?" in capture.captured_contents
 
 
-def test_irrelevant_prompt_includes_warning_instruction(monkeypatch):
-    """When max_vector_score is low, the prompt must warn the model about poor context."""
-    fake = _CaptureLLM("No relevant info.")
-    monkeypatch.setattr(mod, "ChatGoogleGenerativeAI", lambda **kw: fake)
-    generate("Quantum physics question", IRRELEVANT_CHUNKS, max_vector_score=0.10)
-    prompt = fake.captured_prompt.lower()
-    assert any(phrase in prompt for phrase in ["not relevant", "may not", "low confidence", "might not contain", "warning"])
+def test_irrelevant_prompt_includes_warning(monkeypatch):
+    capture = _PromptCapture("No relevant info.")
+
+    import google.genai as genai_mod
+
+    class _FakeClient:
+        models = capture
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(genai_mod, "Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr(mod, "with_retry", lambda fn: fn())
+
+    generate("Quantum physics", IRRELEVANT_CHUNKS, max_vector_score=0.10)
+    prompt_lower = capture.captured_contents.lower()
+    assert any(phrase in prompt_lower for phrase in [
+        "warning", "low relevance", "may not contain", "not relevant"
+    ])

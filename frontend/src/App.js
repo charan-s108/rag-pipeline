@@ -42,7 +42,7 @@ const DEFAULT_CONFIG = {
   streaming:        false,
   chunkQuality:     false,
   semanticChunking: false,
-  ragas:            false,
+  evaluate:         false,
 };
 
 function App() {
@@ -435,7 +435,7 @@ function App() {
     setIsGenerating(false);
   };
 
-  // Optional RAGAS evaluation (triggered separately)
+  // Optional LLM-as-a-Judge evaluation (triggered separately)
   const runEvaluation = async () => {
     if (!generatedResponse || !query || isEvaluating) return;
     setIsEvaluating(true);
@@ -534,7 +534,7 @@ function App() {
           retrievedChunks={retrievedChunks} generatedResponse={generatedResponse}
           genMeta={genMeta} isGenerating={isGenerating} onGenerate={generateAnswer}
           evaluation={evaluation} isEvaluating={isEvaluating}
-          onEvaluate={config.ragas ? runEvaluation : null}
+          onEvaluate={config.evaluate ? runEvaluation : null}
           latency={latencies.generate} config={config}
         />
       );

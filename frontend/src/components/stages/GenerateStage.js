@@ -94,7 +94,7 @@ function highlightMatches(chunkText, matches) {
   return parts;
 }
 
-// ── RAGAS score card ───────────────────────────────────────────────────────────
+// ── Eval score card ────────────────────────────────────────────────────────────
 
 const ScoreCard = ({ label, value, desc }) => {
   const pct = Math.round((value ?? 0) * 100);
@@ -488,7 +488,7 @@ const GenerateStage = ({
         </div>
       )}
 
-      {/* ── RAGAS Evaluation Panel ──────────────────────────────── */}
+      {/* ── LLM Evaluation Panel ────────────────────────────────── */}
       {onEvaluate && generatedResponse && (
         <div style={{
           marginTop: 20, background: colors.bgCard,
@@ -503,10 +503,10 @@ const GenerateStage = ({
                 fontFamily: font, fontSize: 10, color: colors.textMuted,
                 textTransform: "uppercase", letterSpacing: 2, marginBottom: 2,
               }}>
-                RAGAS Evaluation
+                LLM Evaluation
               </div>
               <div style={{ fontFamily: font, fontSize: 11, color: colors.textDim }}>
-                Answer Relevancy · Context Precision · Faithfulness — powered by ragas v0.4
+                Answer Relevancy · Context Precision · Faithfulness — powered by Gemini Judge
               </div>
               {isEvaluating && (
                 <div style={{ fontFamily: font, fontSize: 10, color: colors.textMuted, marginTop: 4 }}>
@@ -542,21 +542,21 @@ const GenerateStage = ({
                 <ScoreCard
                   label="Answer Relevancy"
                   value={evaluation.answer_relevance}
-                  desc="How well the response addresses the query (ragas)"
+                  desc="How well the response addresses the query (Gemini Judge)"
                 />
                 <ScoreCard
                   label="Context Precision"
                   value={evaluation.context_relevance}
-                  desc="Fraction of retrieved context that is actually useful (ragas)"
+                  desc="Fraction of retrieved context that is actually useful (Gemini Judge)"
                 />
                 <ScoreCard
                   label="Faithfulness"
                   value={evaluation.groundedness}
-                  desc="Response claims are grounded in the retrieved context (ragas)"
+                  desc="Response claims are grounded in the retrieved context (Gemini Judge)"
                 />
                 <ScoreCard
-                  label="RAGAS Score"
-                  value={evaluation.ragas_score}
+                  label="Eval Score"
+                  value={evaluation.eval_score}
                   desc="Mean of Answer Relevancy · Context Precision · Faithfulness"
                 />
               </div>

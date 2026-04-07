@@ -121,7 +121,7 @@ export async function generateAnswerStream(query, chunks, maxVectorScore = 1.0, 
   }
 }
 
-/** RAGAS-style evaluation; returns { answer_relevance, context_relevance, groundedness, ragas_score } */
+/** LLM-as-a-Judge evaluation; returns { answer_relevance, context_relevance, groundedness, eval_score } */
 export async function evaluateResponse(query, response, chunks) {
   return _post("/evaluate", { query, response, chunks });
 }

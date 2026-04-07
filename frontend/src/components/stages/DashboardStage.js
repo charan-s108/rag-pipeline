@@ -14,7 +14,7 @@ const FEATURE_LABELS = {
   streaming:        { label: "Streaming Generation",         stage: "Generate",  cost: "free" },
   chunkQuality:     { label: "Chunk Quality Scores",         stage: "Chunking",  cost: "free" },
   embeddingHeatmap: { label: "Embedding Similarity Heatmap", stage: "Embedding", cost: "free" },
-  ragas:            { label: "RAGAS Evaluation",             stage: "Generate",  cost: "2 Gemini calls" },
+  evaluate:         { label: "LLM Evaluation (Gemini Judge)", stage: "Generate",  cost: "1 Gemini call" },
 };
 
 const STAGE_COLOR = {
@@ -30,7 +30,7 @@ const LATENCY_LABELS = {
   store:    { label: "Vector Storage",   color: colors.blue },
   retrieve: { label: "Retrieval",        color: colors.yellow },
   generate: { label: "Generation",       color: colors.green },
-  evaluate: { label: "RAGAS Evaluation", color: colors.textDim },
+  evaluate: { label: "LLM Evaluation",   color: colors.textDim },
 };
 
 // ── PDF Export ────────────────────────────────────────────────────────────────

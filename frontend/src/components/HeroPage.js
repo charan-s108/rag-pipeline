@@ -20,7 +20,7 @@ const FEATURE_PILLS = [
   "LLM + Vector Reranking",
   "Chunk Deduplication",
   "SSE Streaming Generation",
-  "RAGAS Evaluation",
+  "LLM Evaluation (Gemini Judge)",
   "Embedding Similarity Heatmap",
   "Chunk Quality Scoring",
   "PDF Report Export",
@@ -31,7 +31,7 @@ const TECH_BADGES = [
   { label: "LangGraph",        sub: "pipeline orchestration" },
   { label: "FastAPI",          sub: "backend API" },
   { label: "Qdrant",           sub: "vector storage" },
-  { label: "RAGAS",            sub: "evaluation framework" },
+  { label: "Gemini Judge",     sub: "LLM-as-a-Judge evaluation" },
   { label: "Gemini 2.5 Flash", sub: "embeddings + generation" },
 ];
 
@@ -276,7 +276,7 @@ export default function HeroPage({ onStart }) {
         position: "relative", zIndex: 10, flexShrink: 0,
       }}>
         <span style={{ fontFamily: font, fontSize: 10, color: colors.textMuted }}>
-          7 pipeline stages · LangChain · LangGraph · RAGAS evaluation
+          7 pipeline stages · LangChain · LangGraph · Gemini LLM Judge
         </span>
         <span style={{
           fontFamily: font, fontSize: 10, color: colors.textMuted, textAlign: "center",

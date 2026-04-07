@@ -1,5 +1,14 @@
-import io
-import csv
+"""
+File ingestion using LangChain document loaders as the primary parsing layer.
+
+PDF strategy:
+  1. LangChain PyMuPDFLoader  — fast, structured, markdown-aware
+  2. pytesseract OCR fallback — for scanned / image-only PDFs
+
+CSV strategy: LangChain CSVLoader — each row becomes a key: value text block.
+TXT strategy: LangChain TextLoader — UTF-8 with error replacement fallback.
+"""
+
 import os
 import re
 import tempfile
@@ -7,7 +16,7 @@ from pathlib import Path
 
 
 def parse_file(filename: str, content: bytes) -> dict:
-    """Parse an uploaded file (PDF/TXT/CSV) and return extracted text + metadata."""
+    """Parse an uploaded file (PDF / TXT / CSV) and return extracted text + metadata."""
     ext = Path(filename).suffix.lower()
     if ext == ".pdf":
         return _parse_pdf(filename, content)
@@ -19,31 +28,25 @@ def parse_file(filename: str, content: bytes) -> dict:
         raise ValueError(f"Unsupported file type: {ext}. Allowed: .pdf .txt .csv")
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
+# ── Shared helpers ─────────────────────────────────────────────────────────────
 
 def _is_usable(text: str) -> bool:
-    """Return True if text has enough real content (not just separators/whitespace)."""
-    # Strip markdown horizontal rules and whitespace, check what's left
+    """Return True when the extracted text has enough real content."""
     cleaned = re.sub(r"-{3,}", "", text)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return len(cleaned) >= 50
 
 
-def _clean_markdown(text: str) -> str:
-    """Remove noisy pymupdf4llm artefacts: lone dashes, excessive blank lines."""
-    # Remove lines that are only dashes (table separators / hrules)
-    lines = text.splitlines()
-    lines = [l for l in lines if not re.fullmatch(r"\s*-{2,}\s*", l)]
-    text = "\n".join(lines)
-    # Collapse 3+ blank lines into 2
+def _clean_text(text: str) -> str:
+    """Collapse excessive blank lines and strip leading/trailing whitespace."""
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
-# ── PDF parsing (3-strategy fallback chain) ────────────────────────────────────
+# ── PDF ────────────────────────────────────────────────────────────────────────
 
 def _parse_pdf(filename: str, content: bytes) -> dict:
-    import fitz  # PyMuPDF
+    from langchain_community.document_loaders import PyMuPDFLoader
 
     tmp_path = None
     try:
@@ -51,21 +54,19 @@ def _parse_pdf(filename: str, content: bytes) -> dict:
             tmp.write(content)
             tmp_path = tmp.name
 
-        doc = fitz.open(tmp_path)
-        page_count = doc.page_count
+        # Strategy 1: LangChain PyMuPDFLoader
+        text, page_count, strategy = "", 0, "pymupdf"
+        try:
+            loader = PyMuPDFLoader(tmp_path)
+            docs = loader.load()
+            page_count = len(docs)
+            text = "\n\n".join(d.page_content for d in docs if d.page_content.strip())
+        except Exception:
+            strategy = "pymupdf_failed"
 
-        # Strategy 1: pymupdf4llm markdown (best for structured PDFs)
-        text, strategy = _try_pymupdf4llm(tmp_path)
-
-        # Strategy 2: PyMuPDF plain text extraction (fallback for text PDFs)
+        # Strategy 2: pytesseract OCR (scanned / image PDFs)
         if not _is_usable(text):
-            text, strategy = _try_fitz_plain(doc)
-
-        # Strategy 3: OCR via pytesseract (fallback for scanned/image PDFs)
-        if not _is_usable(text):
-            text, strategy = _try_ocr(doc, tmp_path)
-
-        doc.close()
+            text, strategy = _try_ocr(tmp_path)
 
         if not _is_usable(text):
             raise ValueError(
@@ -74,7 +75,7 @@ def _parse_pdf(filename: str, content: bytes) -> dict:
                 "Try converting it to a text-searchable PDF first, or export as .txt."
             )
 
-        text = _clean_markdown(text)
+        text = _clean_text(text)
 
     finally:
         if tmp_path and os.path.exists(tmp_path):
@@ -94,38 +95,20 @@ def _parse_pdf(filename: str, content: bytes) -> dict:
     }
 
 
-def _try_pymupdf4llm(tmp_path: str) -> tuple[str, str]:
+def _try_ocr(tmp_path: str) -> tuple[str, str]:
+    """Render each PDF page to an image and run pytesseract OCR."""
     try:
-        import pymupdf4llm
-        text = pymupdf4llm.to_markdown(tmp_path)
-        return text, "pymupdf4llm"
-    except Exception:
-        return "", "pymupdf4llm_failed"
-
-
-def _try_fitz_plain(doc) -> tuple[str, str]:
-    """Extract raw text from every page with PyMuPDF."""
-    try:
-        pages = []
-        for page in doc:
-            pages.append(page.get_text("text"))
-        text = "\n\n".join(p for p in pages if p.strip())
-        return text, "fitz_plain"
-    except Exception:
-        return "", "fitz_plain_failed"
-
-
-def _try_ocr(doc, tmp_path: str) -> tuple[str, str]:
-    """Render each page to an image and run pytesseract OCR."""
-    try:
+        import fitz
         import pytesseract
         from PIL import Image
 
+        doc = fitz.open(tmp_path)
         pages = []
         for page in doc:
             pix = page.get_pixmap(dpi=200)
             img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
             pages.append(pytesseract.image_to_string(img))
+        doc.close()
 
         text = "\n\n".join(p for p in pages if p.strip())
         return text, "ocr_tesseract"
@@ -135,10 +118,28 @@ def _try_ocr(doc, tmp_path: str) -> tuple[str, str]:
         return "", "ocr_failed"
 
 
-# ── TXT / CSV ──────────────────────────────────────────────────────────────────
+# ── TXT ────────────────────────────────────────────────────────────────────────
 
 def _parse_txt(filename: str, content: bytes) -> dict:
-    text = content.decode("utf-8", errors="replace")
+    from langchain_community.document_loaders import TextLoader
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".txt", delete=False, mode="wb") as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        try:
+            loader = TextLoader(tmp_path, encoding="utf-8")
+            docs = loader.load()
+            text = "\n".join(d.page_content for d in docs)
+        except Exception:
+            # Fallback: decode bytes directly
+            text = content.decode("utf-8", errors="replace")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
     lines = text.splitlines()
     return {
         "filename": filename,
@@ -152,21 +153,43 @@ def _parse_txt(filename: str, content: bytes) -> dict:
     }
 
 
+# ── CSV ────────────────────────────────────────────────────────────────────────
+
 def _parse_csv(filename: str, content: bytes) -> dict:
-    text_io = io.StringIO(content.decode("utf-8", errors="replace"))
-    reader = csv.reader(text_io)
-    rows = list(reader)
-    lines = [", ".join(row) for row in rows]
-    text = "\n".join(lines)
+    from langchain_community.document_loaders import CSVLoader
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="wb") as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        try:
+            # CSVLoader formats each row as "column: value\ncolumn: value"
+            # which gives the LLM richer context than raw comma-separated values.
+            loader = CSVLoader(tmp_path, encoding="utf-8")
+            docs = loader.load()
+            text = "\n\n".join(d.page_content for d in docs)
+            row_count = len(docs)
+        except Exception:
+            # Fallback: manual CSV parsing
+            import io, csv
+            text_io = io.StringIO(content.decode("utf-8", errors="replace"))
+            rows = [", ".join(row) for row in csv.reader(text_io)]
+            text = "\n".join(rows)
+            row_count = len(rows)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
     return {
         "filename": filename,
         "text": text,
         "metadata": {
             "type": "csv",
-            "rows": len(rows),
-            "columns": len(rows[0]) if rows else 0,
+            "rows": row_count,
             "size": len(content),
             "char_count": len(text),
-            "lines": len(lines),
+            "lines": len(text.splitlines()),
         },
     }

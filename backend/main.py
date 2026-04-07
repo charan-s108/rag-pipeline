@@ -2,12 +2,7 @@ import json
 import os
 import time
 import uuid
-import warnings
 from typing import List, Optional
-
-# RAGAS uses concurrent.futures threading internally; semaphores are released by
-# the OS on exit but Python's resource_tracker emits a noisy shutdown warning.
-warnings.filterwarnings("ignore", message="resource_tracker.*semaphore")
 
 from pipeline import evaluator as evaluate_mod
 from dotenv import load_dotenv
@@ -313,7 +308,7 @@ async def generate_stream(req: GenerateRequest):
 
 @app.post("/api/evaluate")
 def evaluate(req: EvaluateRequest):
-    """RAGAS-style evaluation: answer relevance, context relevance, groundedness."""
+    """LLM-as-a-Judge evaluation: answer relevance, context relevance, groundedness."""
     if not req.query.strip() or not req.response.strip():
         raise HTTPException(400, "Query and response are required")
     if not req.chunks:

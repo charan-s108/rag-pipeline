@@ -1,128 +1,88 @@
 """
-Tests for pipeline/evaluate.py — RAGAS evaluation (no real API calls).
+Tests for pipeline/evaluator.py — Gemini LLM-as-a-Judge evaluation.
 
-Run: cd backend && python -m pytest tests/test_evaluate.py -v
+All tests stub out the Gemini API call so no real API calls are made.
+Run: cd backend && PYTHONPATH=. python -m pytest tests/test_evaluate.py -v
 """
-import math
+import json
 import pytest
-import backend.pipeline.evaluator as mod
-from backend.pipeline.evaluator import _safe
+import importlib
+
+import pipeline.evaluator as mod
 
 
-# ── _safe() helper ────────────────────────────────────────────────────────────
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
-def test_safe_normal_float():
-    assert _safe(0.75) == 0.75
-
-
-def test_safe_rounds_to_three_decimals():
-    assert _safe(0.123456) == 0.123
-
-
-def test_safe_zero():
-    assert _safe(0.0) == 0.0
-
-
-def test_safe_one():
-    assert _safe(1.0) == 1.0
-
-
-def test_safe_none_returns_none():
-    assert _safe(None) is None
-
-
-def test_safe_nan_returns_none():
-    assert _safe(math.nan) is None
-
-
-def test_safe_string_returns_none():
-    assert _safe("not a number") is None
-
-
-def test_safe_integer():
-    assert _safe(1) == 1.0
-
-
-# ── evaluate() return shape ───────────────────────────────────────────────────
-# Stub out everything that touches external APIs:
-#   _get_llm, _get_embeddings, metric classes, and ragas_evaluate itself.
-
-class _StubMetric:
-    """No-op metric that passes ragas validation."""
-    def __init__(self, *a, **kw): pass
-
-
-def _mock_ragas_evaluate(scores_dict):
-    class _Result:
-        scores = [scores_dict]
-    def _fn(**kwargs):
-        return _Result()
-    return _fn
+def _fake_response(scores: dict):
+    """Return a mock genai response whose .text is a JSON string of scores."""
+    class _Meta:
+        pass
+    class _Response:
+        text = json.dumps(scores)
+    return _Response()
 
 
 @pytest.fixture(autouse=True)
-def patch_all(monkeypatch):
+def patch_env_and_client(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr(mod, "_get_llm", lambda: None)
-    monkeypatch.setattr(mod, "_get_embeddings", lambda: None)
-    monkeypatch.setattr(mod, "AnswerRelevancy", _StubMetric)
-    monkeypatch.setattr(mod, "ContextPrecision", _StubMetric)
-    monkeypatch.setattr(mod, "Faithfulness", _StubMetric)
 
+
+# ── Return shape ──────────────────────────────────────────────────────────────
 
 def test_evaluate_returns_required_keys(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": 0.85, "context_precision": 0.70, "faithfulness": 0.90}
-    ))
+    scores = {"answer_relevance": 0.85, "groundedness": 0.90, "context_relevance": 0.70,
+              "per_chunk_relevance": [1]}
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _fake_response(scores))
+
     result = mod.evaluate("What is RAG?", "RAG is retrieval + generation.", [{"text": "ctx"}])
-    for key in ("answer_relevance", "context_relevance", "groundedness", "ragas_score"):
-        assert key in result
+    for key in ("answer_relevance", "context_relevance", "groundedness", "eval_score"):
+        assert key in result, f"Missing key: {key}"
 
 
-def test_evaluate_ragas_score_is_mean(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": 0.9, "context_precision": 0.6, "faithfulness": 0.3}
-    ))
+def test_eval_score_is_mean(monkeypatch):
+    scores = {"answer_relevance": 0.9, "groundedness": 0.3, "context_relevance": 0.6,
+              "per_chunk_relevance": [1]}
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _fake_response(scores))
+
     result = mod.evaluate("q", "a", [{"text": "ctx"}])
-    assert result["ragas_score"] == round((0.9 + 0.6 + 0.3) / 3, 3)
+    assert result["eval_score"] == round((0.9 + 0.6 + 0.3) / 3, 3)
 
 
-def test_evaluate_nan_score_treated_as_zero(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": math.nan, "context_precision": math.nan, "faithfulness": math.nan}
-    ))
-    result = mod.evaluate("q", "a", [{"text": "ctx"}])
-    assert result["ragas_score"] == 0.0
+def test_per_chunk_relevance_is_list(monkeypatch):
+    scores = {"answer_relevance": 0.8, "groundedness": 0.8, "context_relevance": 0.8,
+              "per_chunk_relevance": [1, 0]}
 
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _fake_response(scores))
 
-def test_evaluate_context_relevance_mapped_from_context_precision(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": 0.5, "context_precision": 0.77, "faithfulness": 0.5}
-    ))
-    result = mod.evaluate("q", "a", [{"text": "ctx"}])
-    assert result["context_relevance"] == 0.77
-
-
-def test_evaluate_groundedness_mapped_from_faithfulness(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": 0.5, "context_precision": 0.5, "faithfulness": 0.88}
-    ))
-    result = mod.evaluate("q", "a", [{"text": "ctx"}])
-    assert result["groundedness"] == 0.88
-
-
-def test_evaluate_per_chunk_list_is_present(monkeypatch):
-    monkeypatch.setattr(mod, "ragas_evaluate", _mock_ragas_evaluate(
-        {"answer_relevancy": 0.5, "context_precision": 0.5, "faithfulness": 0.5}
-    ))
-    result = mod.evaluate("q", "a", [{"text": "ctx"}])
-    assert "context_relevance_per_chunk" in result
+    result = mod.evaluate("q", "a", [{"text": "c1"}, {"text": "c2"}])
     assert isinstance(result["context_relevance_per_chunk"], list)
+    assert result["context_relevance_per_chunk"] == [1, 0]
 
 
 def test_evaluate_handles_exception_gracefully(monkeypatch):
-    def _explode(**kwargs):
+    def _explode(fn):
         raise RuntimeError("API unavailable")
-    monkeypatch.setattr(mod, "ragas_evaluate", _explode)
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", _explode)
+
     result = mod.evaluate("q", "a", [{"text": "ctx"}])
     assert "error" in result
+    assert result["eval_score"] == 0.0
+
+
+def test_evaluate_no_ragas_score_key(monkeypatch):
+    """Ensure the old 'ragas_score' key is gone."""
+    scores = {"answer_relevance": 0.5, "groundedness": 0.5, "context_relevance": 0.5,
+              "per_chunk_relevance": [1]}
+
+    monkeypatch.setattr(mod, "wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(mod, "with_retry", lambda fn: _fake_response(scores))
+
+    result = mod.evaluate("q", "a", [{"text": "ctx"}])
+    assert "ragas_score" not in result

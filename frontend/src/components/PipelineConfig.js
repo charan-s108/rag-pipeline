@@ -56,11 +56,11 @@ const FEATURES = [
     cost: "1 Gemini batch call",
   },
   {
-    key: "ragas",
-    label: "RAGAS Evaluation",
-    sub: "Answer relevance · Context relevance · Groundedness",
+    key: "evaluate",
+    label: "LLM Evaluation",
+    sub: "Answer relevance · Context relevance · Groundedness — Gemini Judge",
     stage: "Generate",
-    cost: "2 Gemini calls",
+    cost: "1 Gemini call",
   },
 ];
 

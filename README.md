@@ -8,7 +8,6 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-1.1-1C3C3C?style=for-the-badge)](https://langchain-ai.github.io/langgraph)
 [![Qdrant](https://img.shields.io/badge/Qdrant-Vector_DB-FF4136?style=for-the-badge)](https://qdrant.tech)
 [![Gemini](https://img.shields.io/badge/Gemini-2.5_Flash-4285F4?style=for-the-badge&logo=google)](https://aistudio.google.com)
-[![RAGAS](https://img.shields.io/badge/RAGAS-0.4.3-8B5CF6?style=for-the-badge)](https://docs.ragas.io)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Active-brightgreen?style=for-the-badge)](https://github.com/charan-s108/rag-pipeline)
 
@@ -26,7 +25,7 @@ Most RAG failures come down to decisions made early in the pipeline — the wron
 - **Inspect embedding geometry** with a cosine similarity heatmap to understand how semantically related your chunks are
 - **Compare retrieval approaches** — pure vector, BM25, hybrid RRF — and see exactly which chunks were retrieved, their scores, and why
 - **Experiment with retrieval enhancements** — HyDE query transformation, LLM reranking, deduplication — and measure their impact
-- **Evaluate generation quality** with the official RAGAS framework (Answer Relevancy · Context Precision · Faithfulness) on every response
+- **Evaluate generation quality** with the LLM-as-a-Judge framework (Answer Relevancy · Context Precision · Faithfulness) on every response
 - **Trace citations** back to source chunks with keyword overlap verification
 - **Export results** as a PDF report for sharing or documentation
 
